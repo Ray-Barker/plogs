@@ -19,6 +19,9 @@ var (
 	version       string // App version
 	followLogs    bool   // Follow logs option
 	tailLines     int64  // Tail lines option
+	timestamps    bool   // Include timestamps
+	sinceTime     string // Since time option
+	previous      bool   // Get previous container logs
 )
 
 func main() {
@@ -79,6 +82,30 @@ func main() {
 				Destination: &tailLines,
 				EnvVars:     []string{"PLOGS_TAIL_LINES"},
 			},
+			&cli.BoolFlag{
+				Name:        "timestamps",
+				Aliases:     []string{"ts"},
+				Value:       false,
+				Usage:       "Include timestamps on each line in the log output.",
+				Destination: &timestamps,
+				EnvVars:     []string{"PLOGS_TIMESTAMPS"},
+			},
+			&cli.StringFlag{
+				Name:        "since",
+				Aliases:     []string{"s"},
+				Value:       "",
+				Usage:       "Only return logs newer than a relative duration like 5s, 2m, or 3h.",
+				Destination: &sinceTime,
+				EnvVars:     []string{"PLOGS_SINCE_TIME"},
+			},
+			&cli.BoolFlag{
+				Name:        "previous",
+				Aliases:     []string{"prev"},
+				Value:       false,
+				Usage:       "If true, print the logs for the previous instance of the container in a pod if it exists.",
+				Destination: &previous,
+				EnvVars:     []string{"PLOGS_PREVIOUS"},
+			},
 		},
 
 		Action: func(c *cli.Context) error {
@@ -101,11 +128,24 @@ func main() {
 				return err
 			}
 
+			// Create a new LogOptions struct
+			var opts pl.LogOptions
+			opts.Namespace = namespace
+			opts.Label = label
+			opts.PodName = podName
+			opts.ContainerName = containerName
+			opts.Follow = followLogs
+			opts.TailLines = tailLines
+			opts.HighlightWord = markWord
+			opts.Timestamps = timestamps
+			opts.Previous = previous
+			opts.SinceTime = sinceTime
+
 			// Manage a waitgroup for concurrent goroutines
 			var wg sync.WaitGroup
 
 			// Retrieve and display pod logs based on provided parameters
-			if err := pl.GetPodLogs(cs, namespace, label, markWord, podName, containerName, followLogs, tailLines, &wg); err != nil {
+			if err := pl.GetPodLogs(cs, &opts, &wg); err != nil {
 				return err
 			}
 

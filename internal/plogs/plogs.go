@@ -13,23 +13,49 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// LogOptions holds the log options for GetPodLogs.
+type LogOptions struct {
+	Namespace     string
+	Label         string
+	PodName       string
+	ContainerName string
+	Follow        bool
+	TailLines     int64
+	HighlightWord string
+	Timestamps    bool
+	SinceTime     string
+	Previous      bool
+}
+
 // logs retrieves and streams logs for the specified pod and container.
-func logs(cs *client.Set, podName, namespace, highlightWord, containerName, label string, follow bool, tailLines int64, wg *sync.WaitGroup) error {
+func logs(cs *client.Set, opts *LogOptions, wg *sync.WaitGroup) error {
 	defer wg.Done()
 
 	// Define pod log options for streaming logs.
 	podLogOpts := corev1.PodLogOptions{
-		Follow:    follow,
-		Container: containerName,
+		Follow:    opts.Follow,
+		Container: opts.ContainerName,
+		Timestamps: opts.Timestamps,
+		Previous: opts.Previous,
 	}
-	if tailLines > 0 {
-		podLogOpts.TailLines = &tailLines
+	if opts.SinceTime != "" {
+		duration, err := time.ParseDuration(opts.SinceTime)
+		if err != nil {
+			return err
+		}
+		t := metav1.Now().Add(-duration)
+		metaT := metav1.NewTime(t)
+		podLogOpts.SinceTime = &metaT
+	}
+
+	if opts.TailLines > 0 {
+		podLogOpts.TailLines = &opts.TailLines
 	}
 
 	// Get logs stream for the specified pod and container.
-	podLogs, err := cs.CoreV1Interface.Pods(namespace).GetLogs(podName, &podLogOpts).Stream(context.Background())
+	podLogs, err := cs.CoreV1Interface.Pods(opts.Namespace).GetLogs(opts.PodName, &podLogOpts).Stream(context.Background())
 	if err != nil {
-		return fmt.Errorf("failed to get logs for %s: %v", podName, err)
+		return fmt.Errorf("failed to get logs for %s: %v", opts.PodName, err)
 	}
 	defer podLogs.Close()
 
@@ -38,16 +64,16 @@ func logs(cs *client.Set, podName, namespace, highlightWord, containerName, labe
 		line := reader.Text()
 
 		// Highlight word in the log line.
-		if len(highlightWord) > 0 {
-			line = clr.Highlight(line, highlightWord)
+		if len(opts.HighlightWord) > 0 {
+			line = clr.Highlight(line, opts.HighlightWord)
 		}
 
 		// Apply log level colors to the log line.
 		line = clr.ColorizeLogLevels(line)
 
 		// Print the log line with appropriate formatting.
-		if len(label) > 0 {
-			fmt.Printf("%v %v\n", clr.Cyan+podName+clr.Reset, line)
+		if len(opts.Label) > 0 {
+			fmt.Printf("%v %v\n", clr.Cyan+opts.PodName+clr.Reset, line)
 		} else {
 			fmt.Println(line)
 		}
@@ -58,37 +84,38 @@ func logs(cs *client.Set, podName, namespace, highlightWord, containerName, labe
 }
 
 // GetPodLogs fetches logs for the specified pod(s) based on label selector or single pod name.
-func GetPodLogs(cs *client.Set, namespace, label, highlightWord, podName, containerName string, follow bool, tailLines int64, wg *sync.WaitGroup) error {
+func GetPodLogs(cs *client.Set, opts *LogOptions, wg *sync.WaitGroup) error {
 	podListOps := metav1.ListOptions{}
-	if len(label) > 0 {
-		podListOps.LabelSelector = label
+	if len(opts.Label) > 0 {
+		podListOps.LabelSelector = opts.Label
 	}
 
 	// Fetch pods based on the provided namespace and label selector.
-	pods, err := cs.Pods(namespace).List(context.Background(), podListOps)
+	pods, err := cs.Pods(opts.Namespace).List(context.Background(), podListOps)
 	if err != nil {
 		return fmt.Errorf("failed to get pods from cluster with labels: %v", err)
 	}
 
-	if len(label) > 0 {
+	if len(opts.Label) > 0 {
 		// Iterate over pods and stream logs for each one with a matching label.
 		for _, pod := range pods.Items {
-			containerName = pod.Spec.Containers[0].Name
+			containerName := pod.Spec.Containers[0].Name
 			fmt.Printf("Pod: %s | Container: %v \n", clr.DimYellow+pod.Name+clr.Reset, clr.DimYellow+containerName+clr.Reset)
 			wg.Add(1)
-			go logs(cs, pod.Name, namespace, highlightWord, containerName, label, follow, tailLines, wg)
+			go logs(cs, opts, wg)
 		}
 
 	} else {
 		// If label is not set, stream logs for the specified single pod.
-		if len(containerName) <= 0 {
-			containerName, err = getFirstContainerName(cs, namespace, podName)
+		if len(opts.ContainerName) <= 0 {
+			containerName, err := getFirstContainerName(cs, opts.Namespace, opts.PodName)
 			if err != nil {
 				return fmt.Errorf("failed to get container name: %v", err)
 			}
+			opts.ContainerName = containerName
 		}
 		wg.Add(1)
-		go logs(cs, podName, namespace, highlightWord, containerName, label, follow, tailLines, wg)
+		go logs(cs, opts, wg)
 	}
 	return nil
 }
