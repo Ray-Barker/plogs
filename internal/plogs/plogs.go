@@ -28,13 +28,13 @@ type LogOptions struct {
 }
 
 // logs retrieves and streams logs for the specified pod and container.
-func logs(cs *client.Set, opts *LogOptions, wg *sync.WaitGroup) error {
+func logs(cs *client.Set, podName, containerName string, opts *LogOptions, wg *sync.WaitGroup) error {
 	defer wg.Done()
 
 	// Define pod log options for streaming logs.
 	podLogOpts := corev1.PodLogOptions{
 		Follow:    opts.Follow,
-		Container: opts.ContainerName,
+		Container: containerName,
 		Timestamps: opts.Timestamps,
 		Previous: opts.Previous,
 	}
@@ -53,9 +53,9 @@ func logs(cs *client.Set, opts *LogOptions, wg *sync.WaitGroup) error {
 	}
 
 	// Get logs stream for the specified pod and container.
-	podLogs, err := cs.CoreV1Interface.Pods(opts.Namespace).GetLogs(opts.PodName, &podLogOpts).Stream(context.Background())
+	podLogs, err := cs.CoreV1Interface.Pods(opts.Namespace).GetLogs(podName, &podLogOpts).Stream(context.Background())
 	if err != nil {
-		return fmt.Errorf("failed to get logs for %s: %v", opts.PodName, err)
+		return fmt.Errorf("failed to get logs for %s: %v", podName, err)
 	}
 	defer podLogs.Close()
 
@@ -73,7 +73,7 @@ func logs(cs *client.Set, opts *LogOptions, wg *sync.WaitGroup) error {
 
 		// Print the log line with appropriate formatting.
 		if len(opts.Label) > 0 {
-			fmt.Printf("%v %v\n", clr.Cyan+opts.PodName+clr.Reset, line)
+			fmt.Printf("%v %v\n", clr.Cyan+podName+clr.Reset, line)
 		} else {
 			fmt.Println(line)
 		}
@@ -102,7 +102,7 @@ func GetPodLogs(cs *client.Set, opts *LogOptions, wg *sync.WaitGroup) error {
 			containerName := pod.Spec.Containers[0].Name
 			fmt.Printf("Pod: %s | Container: %v \n", clr.DimYellow+pod.Name+clr.Reset, clr.DimYellow+containerName+clr.Reset)
 			wg.Add(1)
-			go logs(cs, opts, wg)
+			go logs(cs, pod.Name, containerName, opts, wg)
 		}
 
 	} else {
@@ -115,7 +115,7 @@ func GetPodLogs(cs *client.Set, opts *LogOptions, wg *sync.WaitGroup) error {
 			opts.ContainerName = containerName
 		}
 		wg.Add(1)
-		go logs(cs, opts, wg)
+		go logs(cs, opts.PodName, opts.ContainerName, opts, wg)
 	}
 	return nil
 }
